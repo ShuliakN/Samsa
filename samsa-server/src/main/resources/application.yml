@@ -1,0 +1,5 @@
+samsa:
+  server:
+    port: 6565
+    default-ttl: 30s
+    expiration-check-interval: 5s

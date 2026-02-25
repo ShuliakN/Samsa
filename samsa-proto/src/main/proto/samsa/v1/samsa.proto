@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package samsa.v1;
+
+option java_multiple_files = true;
+option java_package = "ua.shuliak.samsa.proto.v1";
+option java_outer_classname = "SamsaProto";
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// --- Enums ---
+
+enum LeaseStatus {
+  LEASE_STATUS_UNSPECIFIED = 0;
+  LEASE_STATUS_FREE = 1;
+  LEASE_STATUS_LEASED = 2;
+}
+
+// --- Common message ---
+
+message Lease {
+  string static_member_id = 1;
+  string group_id = 2;
+  LeaseStatus status = 3;
+  optional string holder_id = 4;
+  optional google.protobuf.Timestamp leased_at = 5;
+  optional google.protobuf.Timestamp last_heartbeat = 6;
+  google.protobuf.Duration ttl = 7;
+}
+
+// --- Acquire ---
+
+message AcquireRequest {
+  string group_id = 1;
+  string holder_id = 2;
+  optional google.protobuf.Duration wait_timeout = 3;
+}
+
+message AcquireResponse {
+  optional Lease lease = 1;
+}
+
+// --- Register ---
+
+message RegisterRequest {
+  string group_id = 1;
+  string static_member_id = 2;
+  string holder_id = 3;
+}
+
+message RegisterResponse {
+  Lease lease = 1;
+}
+
+// --- Release ---
+
+message ReleaseRequest {
+  string group_id = 1;
+  string static_member_id = 2;
+  string holder_id = 3;
+}
+
+message ReleaseResponse {}
+
+// --- Heartbeat ---
+
+message HeartbeatRequest {
+  string group_id = 1;
+  string static_member_id = 2;
+  string holder_id = 3;
+}
+
+message HeartbeatResponse {}
+
+// --- Service ---
+
+service LeaseService {
+  // Acquire a free static member ID for a consumer group.
+  // Returns an empty lease field if no free ID is available.
+  rpc Acquire(AcquireRequest) returns (AcquireResponse);
+
+  // Register a client-generated static member ID and lease it immediately.
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+
+  // Release a lease. Only the current holder can release.
+  // Returns NOT_FOUND if lease does not exist.
+  // Returns PERMISSION_DENIED if caller is not the holder.
+  rpc Release(ReleaseRequest) returns (ReleaseResponse);
+
+  // Send a heartbeat to extend an active lease.
+  // Returns NOT_FOUND if lease does not exist.
+  // Returns PERMISSION_DENIED if caller is not the holder.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+}

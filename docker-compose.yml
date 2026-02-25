@@ -1,0 +1,15 @@
+services:
+  samsa-server:
+    image: samsa-server:latest
+    ports:
+      - "6565:6565"
+    environment:
+      - SAMSA_SERVER_PORT=6565
+      - SAMSA_SERVER_DEFAULT_TTL=30s
+      - SAMSA_SERVER_EXPIRATION_CHECK_INTERVAL=5s
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 1 bash -c 'cat < /dev/null > /dev/tcp/localhost/6565' 2>/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
