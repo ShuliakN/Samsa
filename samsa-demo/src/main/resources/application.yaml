@@ -10,6 +10,7 @@ management:
     metrics:
       export:
         enabled: true
+        step: 1s
 
 demo:
   kafka:
@@ -17,5 +18,8 @@ demo:
     topic: ${KAFKA_TOPIC:user-events}
     group-id: ${KAFKA_GROUP_ID:demo-consumers}
   samsa:
+    enabled: ${SAMSA_ENABLED:true}
     target: ${SAMSA_TARGET:localhost:6565}
   pod-name: ${POD_NAME:local}
+  processing-delay-ms: ${PROCESSING_DELAY_MS:0}
+  drain-on-revoke: ${DRAIN_ON_REVOKE:true}

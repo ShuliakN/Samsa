@@ -226,7 +226,7 @@ class DefaultSamsaClientTest {
         var shouldThrow: Exception? = null
         val releaseCalls = CopyOnWriteArrayList<Triple<String, String, String>>()
 
-        override fun acquire(groupId: String, holderId: String): ClientLease? {
+        override fun acquire(groupId: String, holderId: String, waitTimeout: Duration?): ClientLease? {
             shouldThrow?.let { throw it }
             return acquireResult
         }

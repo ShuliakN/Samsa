@@ -6,6 +6,7 @@ import org.apache.kafka.common.serialization.Deserializer
 import org.slf4j.LoggerFactory
 import ua.shuliak.samsa.client.SamsaClient
 import ua.shuliak.samsa.client.SamsaClientBuilder
+import java.time.Duration
 import java.util.Properties
 
 /**
@@ -42,11 +43,7 @@ class SamsaKafkaConsumerBuilder<K, V> private constructor() {
     private var valueDeserializer: Deserializer<V>? = null
     private var holderId: String? = null
     private var preferredMemberId: String? = null
-
-    companion object {
-        @JvmStatic
-        fun <K, V> newBuilder(): SamsaKafkaConsumerBuilder<K, V> = SamsaKafkaConsumerBuilder()
-    }
+    private var acquireTimeout: Duration? = null
 
     /** Provide an existing [SamsaClient]. Mutually exclusive with [samsaTarget]. */
     fun samsaClient(client: SamsaClient): SamsaKafkaConsumerBuilder<K, V> =
@@ -76,11 +73,19 @@ class SamsaKafkaConsumerBuilder<K, V> private constructor() {
     fun preferredMemberId(memberId: String): SamsaKafkaConsumerBuilder<K, V> =
         apply { this.preferredMemberId = memberId }
 
+    /** Set the timeout for waiting for a free lease during acquire. If not set, acquire returns immediately. */
+    fun acquireTimeout(timeout: Duration): SamsaKafkaConsumerBuilder<K, V> =
+        apply { this.acquireTimeout = timeout }
+
     /**
      * Build the [SamsaKafkaConsumer].
      *
      * This acquires a static member ID from Samsa (or falls back to the preferred ID),
      * sets `group.instance.id` in the consumer properties, and creates the Kafka consumer.
+     *
+     * Kafka consumer creation is retried up to [KAFKA_CREATE_MAX_RETRIES] times while
+     * holding the lease, to avoid releasing and re-acquiring the same lease in a livelock
+     * when Kafka is temporarily unavailable.
      *
      * @throws IllegalArgumentException if required configuration is missing
      */
@@ -90,6 +95,7 @@ class SamsaKafkaConsumerBuilder<K, V> private constructor() {
         val ownsSamsaClient = samsaClient == null
         val resolvedClient = samsaClient ?: SamsaClientBuilder.newBuilder()
             .target(samsaTarget!!)
+            .apply { acquireTimeout?.let { acquireTimeout(it) } }
             .build()
 
         val props = properties!!
@@ -106,7 +112,21 @@ class SamsaKafkaConsumerBuilder<K, V> private constructor() {
 
         props[ConsumerConfig.GROUP_INSTANCE_ID_CONFIG] = lease.staticMemberId
 
-        val consumer = createKafkaConsumer(props)
+        val consumer = try {
+            createKafkaConsumerWithRetry(props, groupId)
+        } catch (e: Exception) {
+            log.error("Failed to create Kafka consumer after {} retries, releasing Samsa lease for group={}",
+                KAFKA_CREATE_MAX_RETRIES, groupId, e)
+            try {
+                resolvedClient.release(groupId)
+            } catch (releaseEx: Exception) {
+                log.warn("Failed to release Samsa lease after consumer creation failure: {}", releaseEx.message)
+            }
+            if (ownsSamsaClient) {
+                resolvedClient.close()
+            }
+            throw e
+        }
 
         return SamsaKafkaConsumer(
             samsaClient = resolvedClient,
@@ -130,10 +150,36 @@ class SamsaKafkaConsumerBuilder<K, V> private constructor() {
         requireNotNull(holderId) { "holderId must be set" }
     }
 
+    private fun createKafkaConsumerWithRetry(props: Properties, groupId: String): KafkaConsumer<K, V> {
+        var lastException: Exception? = null
+        for (attempt in 1..KAFKA_CREATE_MAX_RETRIES) {
+            try {
+                return createKafkaConsumer(props)
+            } catch (e: Exception) {
+                lastException = e
+                if (attempt < KAFKA_CREATE_MAX_RETRIES) {
+                    val delayMs = attempt * KAFKA_CREATE_RETRY_BASE_MS
+                    log.warn("Kafka consumer creation failed (attempt {}/{}), retrying in {}ms while holding lease: group={}, error={}",
+                        attempt, KAFKA_CREATE_MAX_RETRIES, delayMs, groupId, e.message)
+                    Thread.sleep(delayMs)
+                }
+            }
+        }
+        throw lastException!!
+    }
+
     private fun createKafkaConsumer(props: Properties): KafkaConsumer<K, V> =
         if (keyDeserializer != null && valueDeserializer != null) {
             KafkaConsumer(props, keyDeserializer, valueDeserializer)
         } else {
             KafkaConsumer(props)
         }
+
+    companion object {
+        private const val KAFKA_CREATE_MAX_RETRIES = 5
+        private const val KAFKA_CREATE_RETRY_BASE_MS = 2000L
+
+        @JvmStatic
+        fun <K, V> newBuilder(): SamsaKafkaConsumerBuilder<K, V> = SamsaKafkaConsumerBuilder()
+    }
 }

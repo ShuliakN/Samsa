@@ -36,29 +36,55 @@ class SamsaKafkaConsumer<K, V> internal constructor(
     val isLeaseConnected: Boolean get() = lease.connected
 
     override fun close() {
-        log.info("Closing SamsaKafkaConsumer for group={}, memberId={}", groupId, staticMemberId)
-        delegate.close()
-        releaseLease()
-    }
+        val startMs = System.currentTimeMillis()
+        log.info("[KAFKA] Closing SamsaKafkaConsumer: group={}, memberId={}", groupId, staticMemberId)
 
-    override fun close(timeout: Duration) {
-        log.info("Closing SamsaKafkaConsumer for group={}, memberId={}", groupId, staticMemberId)
-        delegate.close(timeout)
-        releaseLease()
-    }
-
-    private fun releaseLease() {
+        // 1. Release samsa lease first — enables handoff to waiting new pod
+        log.info("[KAFKA] Releasing samsa lease: group={}, memberId={}", groupId, staticMemberId)
         try {
             samsaClient.release(lease.groupId)
+            log.info("[KAFKA] Samsa lease released: group={}, memberId={}, elapsed={}ms", groupId, staticMemberId, System.currentTimeMillis() - startMs)
         } catch (e: Exception) {
-            log.warn("Failed to release Samsa lease for group={}: {}", groupId, e.message)
+            log.warn("[KAFKA] Failed to release samsa lease: group={}, error={}", groupId, e.message)
         }
+
+        // 2. Close Kafka consumer — new pod should have already joined with same static member ID
+        log.info("[KAFKA] Closing Kafka delegate: group={}, memberId={}", groupId, staticMemberId)
+        val kafkaCloseStartMs = System.currentTimeMillis()
+        delegate.close()
+        log.info("[KAFKA] Kafka delegate closed: group={}, memberId={}, elapsed={}ms", groupId, staticMemberId, System.currentTimeMillis() - kafkaCloseStartMs)
+
+        // 3. Cleanup samsa client resources last (channel/scheduler shutdown) — non-critical
         if (ownsSamsaClient) {
             try {
                 samsaClient.close()
             } catch (e: Exception) {
-                log.warn("Failed to close SamsaClient: {}", e.message)
+                log.warn("[KAFKA] Failed to close SamsaClient: {}", e.message)
             }
         }
+        log.info("[KAFKA] SamsaKafkaConsumer closed: group={}, memberId={}, totalElapsed={}ms", groupId, staticMemberId, System.currentTimeMillis() - startMs)
+    }
+
+    override fun close(timeout: Duration) {
+        val startMs = System.currentTimeMillis()
+        log.info("[KAFKA] Closing SamsaKafkaConsumer (timeout={}): group={}, memberId={}", timeout, groupId, staticMemberId)
+
+        try {
+            samsaClient.release(lease.groupId)
+            log.info("[KAFKA] Samsa lease released: group={}, memberId={}", groupId, staticMemberId)
+        } catch (e: Exception) {
+            log.warn("[KAFKA] Failed to release samsa lease: group={}, error={}", groupId, e.message)
+        }
+
+        delegate.close(timeout)
+
+        if (ownsSamsaClient) {
+            try {
+                samsaClient.close()
+            } catch (e: Exception) {
+                log.warn("[KAFKA] Failed to close SamsaClient: {}", e.message)
+            }
+        }
+        log.info("[KAFKA] SamsaKafkaConsumer closed: group={}, memberId={}, totalElapsed={}ms", groupId, staticMemberId, System.currentTimeMillis() - startMs)
     }
 }

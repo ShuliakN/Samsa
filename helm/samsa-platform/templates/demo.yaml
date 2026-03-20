@@ -35,8 +35,14 @@ spec:
               value: {{ .Values.kafka.topic.name | quote }}
             - name: KAFKA_GROUP_ID
               value: {{ .Values.demo.groupId | quote }}
+            - name: SAMSA_ENABLED
+              value: {{ .Values.demo.samsaEnabled | quote }}
             - name: SAMSA_TARGET
               value: "samsa-server.{{ .Release.Namespace }}.svc.cluster.local:6565"
+            - name: PROCESSING_DELAY_MS
+              value: {{ .Values.demo.processingDelayMs | quote }}
+            - name: DRAIN_ON_REVOKE
+              value: {{ .Values.demo.drainOnRevoke | quote }}
           readinessProbe:
             httpGet:
               path: /actuator/health

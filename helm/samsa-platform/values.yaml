@@ -3,16 +3,17 @@ kafka:
   image: apache/kafka:3.9.0
   clusterId: MkU3OEVBNTcwNTJENDM2Qg
   storage: 1Gi
+  networkLatencyMs: 50
   resources:
     requests:
       memory: 512Mi
-      cpu: 250m
+      cpu: 200m
     limits:
-      memory: 1Gi
+      memory: 1500Mi
       cpu: 500m
   topic:
     name: user-events
-    partitions: 6
+    partitions: 1024
     replicationFactor: 3
 
 samsa:
@@ -29,19 +30,22 @@ samsa:
       cpu: 500m
 
 demo:
-  replicas: 6
+  replicas: 10
   image: samsa-demo:latest
   groupId: demo-consumers
+  samsaEnabled: true
+  processingDelayMs: 0
+  drainOnRevoke: true
   rollingUpdate:
-    maxUnavailable: 1
-    maxSurge: 1
+    maxUnavailable: 0
+    maxSurge: 2
   resources:
     requests:
-      memory: 256Mi
-      cpu: 100m
+      memory: 150Mi
+      cpu: 25m
     limits:
-      memory: 512Mi
-      cpu: 500m
+      memory: 350Mi
+      cpu: 200m
 
 prometheus:
   image: prom/prometheus:v3.2.1

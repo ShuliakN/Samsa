@@ -13,8 +13,8 @@
       "targets": [
         {
           "datasource": {"type": "prometheus", "uid": "prometheus"},
-          "expr": "sum(rate(demo_messages_processed_total[1m])) by (pod)",
-          "legendFormat": "{{pod}}",
+          "expr": "sum(rate(demo_messages_processed_total[5s]) and on(instance) up{job=\"demo-consumer\"} == 1) by (pod, static_member_id)",
+          "legendFormat": "{{pod}} ({{static_member_id}})",
           "refId": "A"
         }
       ],
@@ -43,28 +43,17 @@
     },
     {
       "id": 2,
-      "title": "End-to-End Latency by Pod",
+      "title": "End-to-End Latency by Pod + Static Member ID",
       "type": "timeseries",
       "gridPos": {"h": 12, "w": 12, "x": 12, "y": 0},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {
           "datasource": {"type": "prometheus", "uid": "prometheus"},
-          "expr": "demo_messages_latency_seconds{quantile=\"0.5\"}",
-          "legendFormat": "p50 - {{pod}}",
-          "refId": "A"
-        },
-        {
-          "datasource": {"type": "prometheus", "uid": "prometheus"},
-          "expr": "demo_messages_latency_seconds{quantile=\"0.95\"}",
-          "legendFormat": "p95 - {{pod}}",
-          "refId": "B"
-        },
-        {
-          "datasource": {"type": "prometheus", "uid": "prometheus"},
-          "expr": "demo_messages_latency_seconds{quantile=\"0.99\"}",
-          "legendFormat": "p99 - {{pod}}",
-          "refId": "C"
+          "expr": "demo_messages_latency_seconds{quantile=\"0.95\"} and on(instance) up{job=\"demo-consumer\"} == 1",
+          "legendFormat": "p95 - {{pod}} ({{static_member_id}})",
+          "refId": "A",
+          "interval": "1s"
         }
       ],
       "fieldConfig": {
@@ -91,15 +80,213 @@
       }
     },
     {
-      "id": 3,
-      "title": "Total Throughput",
-      "type": "stat",
-      "gridPos": {"h": 6, "w": 6, "x": 0, "y": 12},
+      "id": 7,
+      "title": "Lease Assignments (Acquired vs Registered)",
+      "description": "Tracks whether pods reuse existing static member IDs (acquired) or create new ones (registered). New registrations during rollout indicate a problem — they cause Kafka rebalances.",
+      "type": "timeseries",
+      "gridPos": {"h": 10, "w": 12, "x": 0, "y": 12},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {
           "datasource": {"type": "prometheus", "uid": "prometheus"},
-          "expr": "sum(rate(demo_messages_processed_total[1m]))",
+          "expr": "sum(increase(demo_lease_assignments_total{lease_type=\"registered\"}[1m]))",
+          "legendFormat": "New IDs registered",
+          "refId": "A"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "sum(increase(demo_lease_assignments_total{lease_type=\"acquired\"}[1m]))",
+          "legendFormat": "Existing IDs acquired",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "axisBorderShow": false,
+            "axisLabel": "",
+            "drawStyle": "bars",
+            "fillOpacity": 50,
+            "lineWidth": 1,
+            "pointSize": 5,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {"mode": "normal"}
+          },
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "New IDs registered"},
+            "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "Existing IDs acquired"},
+            "properties": [{"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom"},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 8,
+      "title": "Static Member ID Mapping (Pod → ID)",
+      "description": "Shows which static member ID each pod holds. During rollout, new pods should acquire IDs from old pods (same ID, different pod name).",
+      "type": "table",
+      "gridPos": {"h": 10, "w": 12, "x": 12, "y": 12},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "demo_lease_assignments_total",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true, "__name__": true, "instance": true, "job": true, "Value": false},
+            "renameByName": {"pod": "Pod", "static_member_id": "Static Member ID", "lease_type": "Lease Type", "Value": "Count"},
+            "indexByName": {"pod": 0, "static_member_id": 1, "lease_type": 2, "Value": 3}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Lease Type"},
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {"type": "value", "options": {"acquired": {"color": "green", "text": "acquired (reused)"}}},
+                  {"type": "value", "options": {"registered": {"color": "red", "text": "registered (NEW)"}}}
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [{"displayName": "Pod", "desc": false}]
+      }
+    },
+    {
+      "id": 9,
+      "title": "Messages Processed per Second (Total)",
+      "description": "Bar histogram showing total messages processed across all consumers each second. Drops indicate rebalance pauses.",
+      "type": "timeseries",
+      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 22},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "sum(rate(demo_messages_processed_total[5s]) and on(pod) up{job=\"demo-consumer\"} == 1)",
+          "legendFormat": "Messages / sec",
+          "refId": "A",
+          "interval": "1s"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "custom": {
+            "axisBorderShow": false,
+            "axisLabel": "msg/s",
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "barAlignment": 0,
+            "pointSize": 5,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {"mode": "none"},
+            "gradientMode": "scheme"
+          },
+          "unit": "short",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "red", "value": null},
+              {"color": "yellow", "value": 50},
+              {"color": "green", "value": 150}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"calcs": ["mean", "max", "min"], "displayMode": "table", "placement": "bottom"},
+        "tooltip": {"mode": "single", "sort": "none"}
+      }
+    },
+    {
+      "id": 10,
+      "title": "Consumer Lag (Max Records Behind)",
+      "description": "Max number of unprocessed records per consumer (from Kafka fetch-manager metrics). Spikes indicate a pod stopped consuming — during rebalance or restart. Should return to 0 after recovery.",
+      "type": "timeseries",
+      "gridPos": {"h": 10, "w": 24, "x": 0, "y": 34},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "demo_consumer_lag_max and on(instance) up{job=\"demo-consumer\"} == 1",
+          "legendFormat": "{{pod}}",
+          "refId": "A",
+          "interval": "1s"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "axisBorderShow": false,
+            "axisLabel": "records",
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {"mode": "none"}
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"calcs": ["max", "lastNotNull"], "displayMode": "table", "placement": "bottom"},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 3,
+      "title": "Total Throughput",
+      "type": "stat",
+      "gridPos": {"h": 6, "w": 6, "x": 0, "y": 44},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "sum(rate(demo_messages_processed_total[5s]) and on(instance) up{job=\"demo-consumer\"} == 1)",
           "refId": "A"
         }
       ],
@@ -124,14 +311,14 @@
     },
     {
       "id": 4,
-      "title": "Average Latency (p50)",
+      "title": "Max Latency (p95)",
       "type": "stat",
-      "gridPos": {"h": 6, "w": 6, "x": 6, "y": 12},
+      "gridPos": {"h": 6, "w": 6, "x": 6, "y": 44},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {
           "datasource": {"type": "prometheus", "uid": "prometheus"},
-          "expr": "avg(demo_messages_latency_seconds{quantile=\"0.5\"})",
+          "expr": "max(demo_messages_latency_seconds{quantile=\"0.95\"} and on(instance) up{job=\"demo-consumer\"} == 1)",
           "refId": "A"
         }
       ],
@@ -158,7 +345,7 @@
       "id": 5,
       "title": "Active Consumer Pods",
       "type": "stat",
-      "gridPos": {"h": 6, "w": 6, "x": 12, "y": 12},
+      "gridPos": {"h": 6, "w": 6, "x": 12, "y": 44},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {
@@ -189,12 +376,12 @@
       "id": 6,
       "title": "Total Messages Processed",
       "type": "stat",
-      "gridPos": {"h": 6, "w": 6, "x": 18, "y": 12},
+      "gridPos": {"h": 6, "w": 6, "x": 18, "y": 44},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {
           "datasource": {"type": "prometheus", "uid": "prometheus"},
-          "expr": "sum(demo_messages_processed_total)",
+          "expr": "sum(demo_messages_processed_total and on(instance) up{job=\"demo-consumer\"} == 1)",
           "refId": "A"
         }
       ],

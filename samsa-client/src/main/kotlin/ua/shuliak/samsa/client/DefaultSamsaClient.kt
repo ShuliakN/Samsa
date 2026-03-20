@@ -63,17 +63,23 @@ internal class DefaultSamsaClient(
         preferredMemberId: String
     ): ClientLease {
         checkNotClosed()
+        log.info("[CLIENT] acquireOrRegister: group={}, holder={}, preferredMemberId={}", groupId, holderId, preferredMemberId)
+        val startMs = System.currentTimeMillis()
         return try {
             val lease = tryAcquireThenRegister(groupId, holderId, preferredMemberId)
+            val elapsed = System.currentTimeMillis() - startMs
+            log.info("[CLIENT] acquireOrRegister succeeded: group={}, holder={}, memberId={}, connected=true, elapsed={}ms",
+                groupId, holderId, lease.staticMemberId, elapsed)
             val key = LeaseKey(groupId, lease.staticMemberId, holderId)
             activeLeases[groupId] = ManagedLease(lease, key)
             heartbeatScheduler.startHeartbeat(key)
             safeNotify { listener?.onLeaseAcquired(lease) }
             lease
         } catch (e: Exception) {
+            val elapsed = System.currentTimeMillis() - startMs
             log.warn(
-                "Samsa server unavailable for group={}, falling back to preferredMemberId={}",
-                groupId, preferredMemberId, e
+                "[CLIENT] Samsa server unavailable for group={}, falling back to preferredMemberId={}, elapsed={}ms",
+                groupId, preferredMemberId, elapsed, e
             )
             val fallback = ClientLease(
                 staticMemberId = preferredMemberId,
@@ -90,10 +96,14 @@ internal class DefaultSamsaClient(
     override fun release(groupId: String) {
         checkNotClosed()
         val managed = activeLeases.remove(groupId) ?: return
+        log.info("[CLIENT] Releasing lease: group={}, memberId={}, holder={}", groupId, managed.lease.staticMemberId, managed.key.holderId)
+        val startMs = System.currentTimeMillis()
         heartbeatScheduler.stopHeartbeat(groupId)
         if (managed.lease.connected) {
             tryRelease(managed)
         }
+        val elapsed = System.currentTimeMillis() - startMs
+        log.info("[CLIENT] Lease released: group={}, memberId={}, elapsed={}ms", groupId, managed.lease.staticMemberId, elapsed)
         safeNotify { listener?.onLeaseReleased(groupId, managed.lease.staticMemberId) }
     }
 
@@ -137,9 +147,10 @@ internal class DefaultSamsaClient(
 
     private fun reRegisterLease(groupId: String, managed: ManagedLease) {
         try {
-            val lease = grpcClient.register(groupId, managed.key.staticMemberId, managed.key.holderId)
-            activeLeases[groupId] = ManagedLease(lease, managed.key)
-            heartbeatScheduler.startHeartbeat(managed.key)
+            val lease = tryAcquireThenRegister(groupId, managed.key.holderId, managed.key.staticMemberId)
+            val key = LeaseKey(groupId, lease.staticMemberId, managed.key.holderId)
+            activeLeases[groupId] = ManagedLease(lease, key)
+            heartbeatScheduler.startHeartbeat(key)
             safeNotify { listener?.onLeaseAcquired(lease) }
             log.info("Re-registered lease for group={}", groupId)
         } catch (e: Exception) {
@@ -160,9 +171,33 @@ internal class DefaultSamsaClient(
         groupId: String,
         holderId: String,
         preferredMemberId: String
-    ): ClientLease =
-        grpcClient.acquire(groupId, holderId)
-            ?: grpcClient.register(groupId, preferredMemberId, holderId)
+    ): ClientLease {
+        // When acquireTimeout is configured, try blocking acquire FIRST.
+        // During rollout with maxSurge > 0, the health check passes while we wait here,
+        // K8s then terminates old pods, which release leases that we pick up via handoff.
+        val acquireTimeout = config.acquireTimeout
+        if (acquireTimeout != null) {
+            log.info("[CLIENT] Attempting acquire with timeout={}s: group={}, holder={}", acquireTimeout.seconds, groupId, holderId)
+            val acquired = grpcClient.acquire(groupId, holderId, acquireTimeout)
+            if (acquired != null) {
+                log.info("[CLIENT] Acquired existing lease: group={}, memberId={}", groupId, acquired.staticMemberId)
+                return acquired
+            }
+            log.info("[CLIENT] Acquire timed out after {}s, will try register: group={}, holder={}", acquireTimeout.seconds, groupId, holderId)
+        } else {
+            // No timeout — try non-blocking acquire
+            val immediate = grpcClient.acquire(groupId, holderId, null)
+            if (immediate != null) {
+                log.info("[CLIENT] Acquired free lease immediately: group={}, memberId={}", groupId, immediate.staticMemberId)
+                return immediate
+            }
+        }
+
+        // No free lease available. Register a new member ID for this group.
+        // This is expected for fresh groups or when scaling up beyond existing lease count.
+        log.info("[CLIENT] Registering new lease: group={}, memberId={}, holder={}", groupId, preferredMemberId, holderId)
+        return grpcClient.register(groupId, preferredMemberId, holderId)
+    }
 
     private fun tryRelease(managed: ManagedLease) {
         try {

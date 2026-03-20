@@ -6,6 +6,7 @@ metadata:
     app: kafka
 spec:
   clusterIP: None
+  publishNotReadyAddresses: true
   ports:
     - name: broker
       port: 9092
@@ -22,6 +23,7 @@ metadata:
   name: kafka
 spec:
   serviceName: kafka-headless
+  podManagementPolicy: Parallel
   replicas: {{ .Values.kafka.replicas }}
   selector:
     matchLabels:
@@ -32,6 +34,29 @@ spec:
         app: kafka
     spec:
       containers:
+      {{- if .Values.kafka.networkLatencyMs }}
+        - name: latency-injector
+          image: nicolaka/netshoot:latest
+          command: ["sh", "-c"]
+          args:
+            - |
+              echo "Waiting 90s for Kafka cluster to form quorum..."
+              sleep 90
+              tc qdisc add dev eth0 root netem delay {{ .Values.kafka.networkLatencyMs }}ms 5ms distribution normal || echo "tc failed, continuing"
+              echo "Injected {{ .Values.kafka.networkLatencyMs }}ms network latency (simulating cross-AZ)"
+              tc qdisc show dev eth0
+              while true; do sleep 3600; done
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN"]
+          resources:
+            requests:
+              memory: 16Mi
+              cpu: 10m
+            limits:
+              memory: 64Mi
+              cpu: 50m
+      {{- end }}
         - name: kafka
           image: {{ .Values.kafka.image }}
           command: ["bash", "-c"]
@@ -53,13 +78,20 @@ spec:
               num.partitions={{ .Values.kafka.topic.partitions }}
               offsets.topic.replication.factor={{ .Values.kafka.topic.replicationFactor }}
               transaction.state.log.replication.factor={{ .Values.kafka.topic.replicationFactor }}
-              transaction.state.log.min.isr=2
+              transaction.state.log.min.isr={{ min .Values.kafka.replicas 2 }}
               log.retention.hours=1
+              replica.lag.time.max.ms=10000
+              min.insync.replicas={{ min .Values.kafka.replicas 2 }}
+              controller.quorum.election.timeout.ms=5000
+              controller.quorum.fetch.timeout.ms=10000
               EOF
 
               /opt/kafka/bin/kafka-storage.sh format --ignore-formatted \
                 -t {{ .Values.kafka.clusterId | quote }} -c /tmp/server.properties
               exec /opt/kafka/bin/kafka-server-start.sh /tmp/server.properties
+          env:
+            - name: KAFKA_HEAP_OPTS
+              value: "-Xmx768m -Xms256m"
           ports:
             - containerPort: 9092
               name: broker
@@ -71,8 +103,9 @@ spec:
           readinessProbe:
             tcpSocket:
               port: 9092
-            initialDelaySeconds: 15
+            initialDelaySeconds: 30
             periodSeconds: 10
+            failureThreshold: 10
           resources:
             {{- toYaml .Values.kafka.resources | nindent 12 }}
   volumeClaimTemplates:

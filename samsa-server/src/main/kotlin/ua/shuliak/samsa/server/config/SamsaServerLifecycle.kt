@@ -36,6 +36,7 @@ class SamsaServerLifecycle(
     fun start() {
         startGrpcServer()
         startExpirationScheduler()
+        Thread({ grpcServer.awaitTermination() }, "grpc-await").start()
     }
 
     @PreDestroy

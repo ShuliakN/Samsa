@@ -25,6 +25,7 @@ class SamsaClientBuilder private constructor() {
     private var target: String? = null
     private var channel: ManagedChannel? = null
     private var heartbeatInterval: Duration = Duration.ofSeconds(10)
+    private var acquireTimeout: Duration? = null
     private var listener: SamsaClientEventListener? = null
     private var scheduler: ScheduledExecutorService? = null
 
@@ -41,6 +42,9 @@ class SamsaClientBuilder private constructor() {
 
     /** Set the heartbeat interval. Default: 10 seconds. */
     fun heartbeatInterval(interval: Duration): SamsaClientBuilder = apply { this.heartbeatInterval = interval }
+
+    /** Set the timeout for waiting for a free lease during acquire. If null, acquire returns immediately. */
+    fun acquireTimeout(timeout: Duration): SamsaClientBuilder = apply { this.acquireTimeout = timeout }
 
     /** Register an event listener for lifecycle events. */
     fun eventListener(listener: SamsaClientEventListener): SamsaClientBuilder = apply { this.listener = listener }
@@ -74,7 +78,7 @@ class SamsaClientBuilder private constructor() {
         return DefaultSamsaClient(
             channel = resolvedChannel,
             grpcClient = GrpcLeaseClient(resolvedChannel),
-            config = SamsaClientConfig(heartbeatInterval),
+            config = SamsaClientConfig(heartbeatInterval, acquireTimeout),
             listener = listener,
             scheduler = resolvedScheduler,
             ownsChannel = ownsChannel,

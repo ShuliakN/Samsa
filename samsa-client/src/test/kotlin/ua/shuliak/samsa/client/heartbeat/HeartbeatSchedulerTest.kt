@@ -32,7 +32,7 @@ class HeartbeatSchedulerTest {
             heartbeatCalls.add(LeaseKey(groupId, staticMemberId, holderId))
         }
 
-        override fun acquire(groupId: String, holderId: String) = null
+        override fun acquire(groupId: String, holderId: String, waitTimeout: Duration?) = null
         override fun register(groupId: String, staticMemberId: String, holderId: String) =
             throw UnsupportedOperationException()
         override fun release(groupId: String, staticMemberId: String, holderId: String) {}
