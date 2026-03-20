@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: samsa-server
+  namespace: samsa
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: samsa-server
+  template:
+    metadata:
+      labels:
+        app: samsa-server
+    spec:
+      containers:
+        - name: samsa-server
+          image: samsa-server:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 6565
+              name: grpc
+          env:
+            - name: SAMSA_SERVER_PORT
+              value: "6565"
+            - name: SAMSA_SERVER_DEFAULT_TTL
+              value: "30s"
+            - name: SAMSA_SERVER_EXPIRATION_CHECK_INTERVAL
+              value: "5s"
+          readinessProbe:
+            tcpSocket:
+              port: 6565
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 6565
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: samsa-server
+  namespace: samsa
+spec:
+  selector:
+    app: samsa-server
+  ports:
+    - name: grpc
+      port: 6565
+      targetPort: 6565

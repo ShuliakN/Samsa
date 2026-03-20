@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-consumer
+  namespace: samsa
+spec:
+  replicas: 6
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: demo-consumer
+  template:
+    metadata:
+      labels:
+        app: demo-consumer
+    spec:
+      containers:
+        - name: demo-consumer
+          image: samsa-demo:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: "kafka-0.kafka-headless.samsa.svc.cluster.local:9092,kafka-1.kafka-headless.samsa.svc.cluster.local:9092,kafka-2.kafka-headless.samsa.svc.cluster.local:9092"
+            - name: KAFKA_TOPIC
+              value: "user-events"
+            - name: KAFKA_GROUP_ID
+              value: "demo-consumers"
+            - name: SAMSA_TARGET
+              value: "samsa-server.samsa.svc.cluster.local:6565"
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-consumer
+  namespace: samsa
+spec:
+  selector:
+    app: demo-consumer
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
