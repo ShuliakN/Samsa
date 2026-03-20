@@ -2,12 +2,11 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: prometheus
-  namespace: samsa
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: prometheus
+  name: {{ .Release.Namespace }}-prometheus
 rules:
   - apiGroups: [""]
     resources: ["pods"]
@@ -16,21 +15,20 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: prometheus
+  name: {{ .Release.Namespace }}-prometheus
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: prometheus
+  name: {{ .Release.Namespace }}-prometheus
 subjects:
   - kind: ServiceAccount
     name: prometheus
-    namespace: samsa
+    namespace: {{ .Release.Namespace }}
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: prometheus-config
-  namespace: samsa
 data:
   prometheus.yml: |
     global:
@@ -38,12 +36,12 @@ data:
       evaluation_interval: 15s
 
     scrape_configs:
-      - job_name: 'demo-consumer'
+      - job_name: demo-consumer
         kubernetes_sd_configs:
           - role: pod
             namespaces:
               names:
-                - samsa
+                - {{ .Release.Namespace }}
         relabel_configs:
           - source_labels: [__meta_kubernetes_pod_label_app]
             regex: demo-consumer
@@ -60,7 +58,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: prometheus
-  namespace: samsa
 spec:
   replicas: 1
   selector:
@@ -74,10 +71,10 @@ spec:
       serviceAccountName: prometheus
       containers:
         - name: prometheus
-          image: prom/prometheus:v3.2.1
+          image: {{ .Values.prometheus.image }}
           args:
             - "--config.file=/etc/prometheus/prometheus.yml"
-            - "--storage.tsdb.retention.time=1d"
+            - "--storage.tsdb.retention.time={{ .Values.prometheus.retention }}"
           ports:
             - containerPort: 9090
           volumeMounts:
@@ -87,12 +84,7 @@ spec:
             - name: data
               mountPath: /prometheus
           resources:
-            requests:
-              memory: "256Mi"
-              cpu: "100m"
-            limits:
-              memory: "512Mi"
-              cpu: "500m"
+            {{- toYaml .Values.prometheus.resources | nindent 12 }}
       volumes:
         - name: config
           configMap:
@@ -104,7 +96,6 @@ apiVersion: v1
 kind: Service
 metadata:
   name: prometheus
-  namespace: samsa
 spec:
   selector:
     app: prometheus

@@ -1,0 +1,29 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topic-init
+  annotations:
+    helm.sh/hook: post-install
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: hook-succeeded
+spec:
+  template:
+    spec:
+      containers:
+        - name: create-topic
+          image: {{ .Values.kafka.image }}
+          command: ["bash", "-c"]
+          args:
+            - |
+              echo "Waiting for Kafka cluster..."
+              sleep 10
+              /opt/kafka/bin/kafka-topics.sh \
+                --bootstrap-server kafka-0.kafka-headless.{{ .Release.Namespace }}.svc.cluster.local:9092 \
+                --create \
+                --topic {{ .Values.kafka.topic.name }} \
+                --partitions {{ .Values.kafka.topic.partitions }} \
+                --replication-factor {{ .Values.kafka.topic.replicationFactor }} \
+                --if-not-exists
+              echo "Topic '{{ .Values.kafka.topic.name }}' created"
+      restartPolicy: OnFailure
+  backoffLimit: 10

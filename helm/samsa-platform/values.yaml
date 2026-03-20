@@ -1,0 +1,67 @@
+kafka:
+  replicas: 3
+  image: apache/kafka:3.9.0
+  clusterId: MkU3OEVBNTcwNTJENDM2Qg
+  storage: 1Gi
+  resources:
+    requests:
+      memory: 512Mi
+      cpu: 250m
+    limits:
+      memory: 1Gi
+      cpu: 500m
+  topic:
+    name: user-events
+    partitions: 6
+    replicationFactor: 3
+
+samsa:
+  replicas: 1
+  image: samsa-server:latest
+  defaultTtl: "30s"
+  expirationCheckInterval: "5s"
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 100m
+    limits:
+      memory: 512Mi
+      cpu: 500m
+
+demo:
+  replicas: 6
+  image: samsa-demo:latest
+  groupId: demo-consumers
+  rollingUpdate:
+    maxUnavailable: 1
+    maxSurge: 1
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 100m
+    limits:
+      memory: 512Mi
+      cpu: 500m
+
+prometheus:
+  image: prom/prometheus:v3.2.1
+  retention: 1d
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 100m
+    limits:
+      memory: 512Mi
+      cpu: 500m
+
+grafana:
+  image: grafana/grafana:11.6.0
+  adminPassword: admin
+  nodePort: 30300
+  resources:
+    requests:
+      memory: 128Mi
+      cpu: 100m
+    limits:
+      memory: 256Mi
+      cpu: 250m

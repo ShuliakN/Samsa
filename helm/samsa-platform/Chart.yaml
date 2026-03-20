@@ -1,0 +1,6 @@
+apiVersion: v2
+name: samsa-platform
+description: Samsa demo platform — Kafka, Samsa server, demo consumers, Prometheus, Grafana
+version: 0.1.0
+appVersion: "0.0.1-SNAPSHOT"
+type: application

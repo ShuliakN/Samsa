@@ -2,9 +2,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: samsa-server
-  namespace: samsa
 spec:
-  replicas: 1
+  replicas: {{ .Values.samsa.replicas }}
   selector:
     matchLabels:
       app: samsa-server
@@ -15,7 +14,7 @@ spec:
     spec:
       containers:
         - name: samsa-server
-          image: samsa-server:latest
+          image: {{ .Values.samsa.image }}
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 6565
@@ -24,9 +23,9 @@ spec:
             - name: SAMSA_SERVER_PORT
               value: "6565"
             - name: SAMSA_SERVER_DEFAULT_TTL
-              value: "30s"
+              value: {{ .Values.samsa.defaultTtl | quote }}
             - name: SAMSA_SERVER_EXPIRATION_CHECK_INTERVAL
-              value: "5s"
+              value: {{ .Values.samsa.expirationCheckInterval | quote }}
           readinessProbe:
             tcpSocket:
               port: 6565
@@ -38,18 +37,12 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 10
           resources:
-            requests:
-              memory: "256Mi"
-              cpu: "100m"
-            limits:
-              memory: "512Mi"
-              cpu: "500m"
+            {{- toYaml .Values.samsa.resources | nindent 12 }}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: samsa-server
-  namespace: samsa
 spec:
   selector:
     app: samsa-server
