@@ -1,12 +1,12 @@
 package ua.shuliak.samsa.server.adapter
 
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedDeque
 import ua.shuliak.samsa.core.model.GroupId
 import ua.shuliak.samsa.core.model.Lease
 import ua.shuliak.samsa.core.model.StaticMemberId
 import ua.shuliak.samsa.core.port.LeaseRepository
-import java.time.Instant
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedDeque
 
 class InMemoryLeaseRepository : LeaseRepository {
 

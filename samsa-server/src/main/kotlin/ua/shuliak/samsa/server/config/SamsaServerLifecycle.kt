@@ -7,15 +7,12 @@ import jakarta.annotation.PreDestroy
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
-
-import reactor.core.Disposable
-import reactor.core.publisher.Flux
-import reactor.core.publisher.Mono
-import reactor.core.scheduler.Scheduler
-import reactor.core.scheduler.Schedulers
 import ua.shuliak.samsa.core.service.LeaseRegistry
 import ua.shuliak.samsa.server.grpc.LeaseGrpcService
 import java.time.Duration
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 @Component
@@ -29,21 +26,25 @@ class SamsaServerLifecycle(
     private val log = LoggerFactory.getLogger(SamsaServerLifecycle::class.java)
 
     private lateinit var grpcServer: Server
-    private lateinit var expirationDisposable: Disposable
-    private lateinit var expirationScheduler: Scheduler
+    private lateinit var expirationScheduler: ScheduledExecutorService
+    private lateinit var expirationTask: ScheduledFuture<*>
 
     @PostConstruct
     fun start() {
         startGrpcServer()
         startExpirationScheduler()
-        Thread({ grpcServer.awaitTermination() }, "grpc-await").start()
+        Thread.ofVirtual().name("grpc-await").start { grpcServer.awaitTermination() }
     }
 
     @PreDestroy
     fun stop() {
         log.info("Shutting down Samsa server...")
-        expirationDisposable.dispose()
-        expirationScheduler.dispose()
+        expirationTask.cancel(false)
+        expirationScheduler.shutdown()
+        if (!expirationScheduler.awaitTermination(5, TimeUnit.SECONDS)) {
+            log.warn("Expiration scheduler did not terminate in time, forcing shutdown")
+            expirationScheduler.shutdownNow()
+        }
         grpcServer.shutdown()
         if (!grpcServer.awaitTermination(5, TimeUnit.SECONDS)) {
             log.warn("gRPC server did not terminate in time, forcing shutdown")
@@ -54,6 +55,7 @@ class SamsaServerLifecycle(
 
     private fun startGrpcServer() {
         grpcServer = ServerBuilder.forPort(port)
+            .executor(Executors.newVirtualThreadPerTaskExecutor())
             .addService(leaseGrpcService)
             .build()
             .start()
@@ -61,15 +63,24 @@ class SamsaServerLifecycle(
     }
 
     private fun startExpirationScheduler() {
-        expirationScheduler = Schedulers.newSingle("samsa-lease-expiry", true)
-        expirationDisposable = Flux.interval(expirationCheckInterval, expirationScheduler)
-            .onBackpressureDrop()
-            .concatMap {
-                Mono.fromRunnable<Unit> { leaseRegistry.expireStaleLeases() }
-                    .doOnError { e -> log.error("Failed to expire stale leases", e) }
-                    .onErrorResume { Mono.empty() }
-            }
-            .subscribe()
+        val threadFactory = Thread.ofVirtual().name("samsa-lease-expiry").factory()
+        expirationScheduler = Executors.newSingleThreadScheduledExecutor(threadFactory)
+        val periodMs = expirationCheckInterval.toMillis()
+        expirationTask = expirationScheduler.scheduleWithFixedDelay(
+            ::runExpiration,
+            periodMs,
+            periodMs,
+            TimeUnit.MILLISECONDS
+        )
         log.info("Lease expiration scheduler started (interval: {})", expirationCheckInterval)
+    }
+
+    private fun runExpiration() {
+        try {
+            leaseRegistry.expireStaleLeases()
+        } catch (e: Exception) {
+            // Swallow so scheduleWithFixedDelay keeps firing — a single failure must not halt expiry.
+            log.error("Failed to expire stale leases", e)
+        }
     }
 }

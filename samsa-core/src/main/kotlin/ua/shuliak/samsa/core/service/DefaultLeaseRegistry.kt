@@ -1,11 +1,7 @@
 package ua.shuliak.samsa.core.service
 
+import java.time.Duration
 import org.slf4j.LoggerFactory
-import ua.shuliak.samsa.core.event.LeaseAcquired
-import ua.shuliak.samsa.core.event.LeaseEvent
-import ua.shuliak.samsa.core.event.LeaseEventListener
-import ua.shuliak.samsa.core.event.LeaseExpired
-import ua.shuliak.samsa.core.event.LeaseReleased
 import ua.shuliak.samsa.core.exception.LeaseAlreadyExistsException
 import ua.shuliak.samsa.core.exception.LeaseNotFoundException
 import ua.shuliak.samsa.core.exception.UnauthorizedReleaseException
@@ -17,14 +13,12 @@ import ua.shuliak.samsa.core.model.StaticMemberId
 import ua.shuliak.samsa.core.port.LeaseRepository
 import ua.shuliak.samsa.core.port.TimeProvider
 import ua.shuliak.samsa.core.port.WaitQueue
-import java.time.Duration
 
 class DefaultLeaseRegistry(
     private val repository: LeaseRepository,
     private val waitQueue: WaitQueue,
     private val timeProvider: TimeProvider,
     private val defaultTtl: Duration,
-    private val listeners: List<LeaseEventListener> = emptyList()
 ) : LeaseRegistry {
 
     private val log = LoggerFactory.getLogger(DefaultLeaseRegistry::class.java)
@@ -36,9 +30,10 @@ class DefaultLeaseRegistry(
         val claimed = repository.claimFirstFree(groupId) { it.acquire(holderId, timeProvider.now()) }
         if (claimed != null) {
             val elapsed = System.currentTimeMillis() - startMs
-            log.info("[LEASE] Acquire succeeded (immediate free): group={}, holder={}, memberId={}, elapsed={}ms",
-                groupId, holderId, claimed.staticMemberId, elapsed)
-            listeners.notify(LeaseAcquired(claimed.groupId, claimed.staticMemberId, holderId))
+            log.info(
+                "[LEASE] Acquire succeeded (immediate free): group={}, holder={}, memberId={}, elapsed={}ms",
+                groupId, holderId, claimed.staticMemberId, elapsed
+            )
             return claimed
         }
 
@@ -47,13 +42,19 @@ class DefaultLeaseRegistry(
             return null
         }
 
-        log.info("[LEASE] No free lease, entering wait queue: group={}, holder={}, timeout={}", groupId, holderId, waitTimeout)
+        log.info(
+            "[LEASE] No free lease, entering wait queue: group={}, holder={}, timeout={}",
+            groupId,
+            holderId,
+            waitTimeout
+        )
         val handed = waitQueue.await(groupId, holderId, waitTimeout)
         val elapsed = System.currentTimeMillis() - startMs
         if (handed != null) {
-            log.info("[LEASE] Acquire succeeded (via handoff): group={}, holder={}, memberId={}, waited={}ms",
-                groupId, holderId, handed.staticMemberId, elapsed)
-            listeners.notify(LeaseAcquired(handed.groupId, handed.staticMemberId, holderId))
+            log.info(
+                "[LEASE] Acquire succeeded (via handoff): group={}, holder={}, memberId={}, waited={}ms",
+                groupId, holderId, handed.staticMemberId, elapsed
+            )
         } else {
             log.warn("[LEASE] Acquire timed out: group={}, holder={}, waited={}ms", groupId, holderId, elapsed)
         }
@@ -77,7 +78,6 @@ class DefaultLeaseRegistry(
             throw LeaseAlreadyExistsException(groupId, memberId)
         }
         log.info("[LEASE] Register succeeded: group={}, memberId={}, holder={}", groupId, memberId, holderId)
-        listeners.notify(LeaseAcquired(groupId, memberId, holderId))
         return lease
     }
 
@@ -95,7 +95,12 @@ class DefaultLeaseRegistry(
         if (released == null) {
             // Lease unknown to this server instance (e.g. after server restart with in-memory storage).
             // Register it as FREE so waiters can be handed off.
-            log.warn("[LEASE] Lease not found on server, creating as FREE for handoff: group={}, memberId={}, holder={}", groupId, memberId, holderId)
+            log.warn(
+                "[LEASE] Lease not found on server, creating as FREE for handoff: group={}, memberId={}, holder={}",
+                groupId,
+                memberId,
+                holderId
+            )
             val freeLease = Lease(
                 staticMemberId = memberId,
                 groupId = groupId,
@@ -105,20 +110,31 @@ class DefaultLeaseRegistry(
             repository.save(freeLease)
         }
 
-        listeners.notify(LeaseReleased(groupId, memberId, holderId))
 
         val waitingCount = waitQueue.waitingCount(groupId)
-        log.info("[LEASE] Lease freed: group={}, memberId={}, holder={}, waitersInQueue={}",
-            groupId, memberId, holderId, waitingCount)
+        log.info(
+            "[LEASE] Lease freed: group={}, memberId={}, holder={}, waitersInQueue={}",
+            groupId, memberId, holderId, waitingCount
+        )
 
         val handedOff = waitQueue.tryHandOff(groupId) { waitingHolderId ->
             repository.claimFirstFree(groupId) { it.acquire(waitingHolderId, timeProvider.now()) }
         }
         val elapsed = System.currentTimeMillis() - startMs
         if (handedOff) {
-            log.info("[LEASE] Handoff succeeded after release: group={}, memberId={}, elapsed={}ms", groupId, memberId, elapsed)
+            log.info(
+                "[LEASE] Handoff succeeded after release: group={}, memberId={}, elapsed={}ms",
+                groupId,
+                memberId,
+                elapsed
+            )
         } else {
-            log.info("[LEASE] No handoff after release (no waiters): group={}, memberId={}, elapsed={}ms", groupId, memberId, elapsed)
+            log.info(
+                "[LEASE] No handoff after release (no waiters): group={}, memberId={}, elapsed={}ms",
+                groupId,
+                memberId,
+                elapsed
+            )
         }
     }
 
@@ -147,14 +163,19 @@ class DefaultLeaseRegistry(
                 current.release()
             }
             if (released != null && released.isFree()) {
-                log.info("[LEASE] Lease expired: group={}, memberId={}, previousHolder={}",
-                    candidate.groupId, candidate.staticMemberId, expiredHolder)
-                expiredHolder?.let { listeners.notify(LeaseExpired(candidate.groupId, candidate.staticMemberId, it)) }
+                log.info(
+                    "[LEASE] Lease expired: group={}, memberId={}, previousHolder={}",
+                    candidate.groupId, candidate.staticMemberId, expiredHolder
+                )
                 val handedOff = waitQueue.tryHandOff(candidate.groupId) { waitingHolderId ->
                     repository.claimFirstFree(candidate.groupId) { it.acquire(waitingHolderId, timeProvider.now()) }
                 }
                 if (handedOff) {
-                    log.info("[LEASE] Handoff succeeded after expiry: group={}, memberId={}", candidate.groupId, candidate.staticMemberId)
+                    log.info(
+                        "[LEASE] Handoff succeeded after expiry: group={}, memberId={}",
+                        candidate.groupId,
+                        candidate.staticMemberId
+                    )
                 }
                 released
             } else {
@@ -163,8 +184,4 @@ class DefaultLeaseRegistry(
         }
     }
 
-    // --- Extensions ---
-
-    private fun List<LeaseEventListener>.notify(event: LeaseEvent) =
-        forEach { it.onEvent(event) }
 }
