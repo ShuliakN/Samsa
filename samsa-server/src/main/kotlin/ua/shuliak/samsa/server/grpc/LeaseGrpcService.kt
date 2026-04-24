@@ -44,7 +44,7 @@ class LeaseGrpcService(
             return
         }
 
-        handleDirect(observer) {
+        observer.handleDirect {
             registry.acquire(GroupId(request.groupId), HolderId(request.holderId), waitTimeout)
                 .toAcquireResponse()
         }
@@ -57,7 +57,7 @@ class LeaseGrpcService(
             request.staticMemberId,
             request.holderId
         )
-        handleDirect(observer) {
+        observer.handleDirect {
             registry.register(
                 GroupId(request.groupId),
                 StaticMemberId(request.staticMemberId),
@@ -73,7 +73,7 @@ class LeaseGrpcService(
             request.staticMemberId,
             request.holderId
         )
-        handleDirect(observer) {
+        observer.handleDirect {
             registry.release(
                 GroupId(request.groupId),
                 StaticMemberId(request.staticMemberId),
@@ -84,7 +84,7 @@ class LeaseGrpcService(
     }
 
     override fun heartbeat(request: HeartbeatRequest, observer: StreamObserver<HeartbeatResponse>) {
-        handleDirect(observer) {
+        observer.handleDirect {
             registry.heartbeat(
                 GroupId(request.groupId),
                 StaticMemberId(request.staticMemberId),
@@ -94,14 +94,14 @@ class LeaseGrpcService(
         }
     }
 
-    private inline fun <T> handleDirect(observer: StreamObserver<T>, block: () -> T) {
+    private inline fun <T> StreamObserver<T>.handleDirect(block: () -> T) {
         try {
             val value = block()
-            observer.onNext(value)
-            observer.onCompleted()
+            onNext(value)
+            onCompleted()
         } catch (e: Exception) {
             log.warn("[GRPC] RPC failed: {}", e.message)
-            observer.onError(e.toGrpcStatus())
+            onError(e.toGrpcStatus())
         }
     }
 
