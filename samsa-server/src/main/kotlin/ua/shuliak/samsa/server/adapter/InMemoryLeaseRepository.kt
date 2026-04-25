@@ -78,7 +78,7 @@ class InMemoryLeaseRepository : LeaseRepository {
                 }
             }
             if (claimed != null) return claimed
-            // stale entry — another thread claimed it, try next
+            // another thread claimed it, try next
         }
     }
 

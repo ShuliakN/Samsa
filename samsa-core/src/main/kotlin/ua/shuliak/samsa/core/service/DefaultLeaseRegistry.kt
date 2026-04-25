@@ -63,8 +63,23 @@ class DefaultLeaseRegistry(
 
     override fun register(groupId: GroupId, memberId: StaticMemberId, holderId: HolderId): Lease {
         log.info("[LEASE] Register requested: group={}, memberId={}, holder={}", groupId, memberId, holderId)
+        val lease = createLease(memberId, groupId, holderId)
+        val isSaved = repository.saveIfAbsent(lease)
+        if (!isSaved) {
+            log.warn("[LEASE] Register failed (already exists): group={}, memberId={}", groupId, memberId)
+            throw LeaseAlreadyExistsException(groupId, memberId)
+        }
+        log.info("[LEASE] Register succeeded: group={}, memberId={}, holder={}", groupId, memberId, holderId)
+        return lease
+    }
+
+    private fun createLease(
+        memberId: StaticMemberId,
+        groupId: GroupId,
+        holderId: HolderId,
+    ): Lease {
         val now = timeProvider.now()
-        val lease = Lease(
+        return Lease(
             staticMemberId = memberId,
             groupId = groupId,
             status = LeaseStatus.LEASED,
@@ -73,69 +88,19 @@ class DefaultLeaseRegistry(
             lastHeartbeat = now,
             ttl = defaultTtl
         )
-        if (!repository.saveIfAbsent(lease)) {
-            log.warn("[LEASE] Register failed (already exists): group={}, memberId={}", groupId, memberId)
-            throw LeaseAlreadyExistsException(groupId, memberId)
-        }
-        log.info("[LEASE] Register succeeded: group={}, memberId={}, holder={}", groupId, memberId, holderId)
-        return lease
     }
 
     override fun release(groupId: GroupId, memberId: StaticMemberId, holderId: HolderId) {
         log.info("[LEASE] Release requested: group={}, memberId={}, holder={}", groupId, memberId, holderId)
-        val startMs = System.currentTimeMillis()
 
-        val released = repository.updateIfPresent(groupId, memberId) { current ->
+        repository.updateIfPresent(groupId, memberId) { current ->
             if (!current.isHeldBy(holderId)) {
                 throw UnauthorizedReleaseException(memberId, holderId)
             }
             current.release()
-        }
+        } ?: throw LeaseNotFoundException(groupId, memberId)
 
-        if (released == null) {
-            // Lease unknown to this server instance (e.g. after server restart with in-memory storage).
-            // Register it as FREE so waiters can be handed off.
-            log.warn(
-                "[LEASE] Lease not found on server, creating as FREE for handoff: group={}, memberId={}, holder={}",
-                groupId,
-                memberId,
-                holderId
-            )
-            val freeLease = Lease(
-                staticMemberId = memberId,
-                groupId = groupId,
-                status = LeaseStatus.FREE,
-                ttl = defaultTtl
-            )
-            repository.save(freeLease)
-        }
-
-
-        val waitingCount = waitQueue.waitingCount(groupId)
-        log.info(
-            "[LEASE] Lease freed: group={}, memberId={}, holder={}, waitersInQueue={}",
-            groupId, memberId, holderId, waitingCount
-        )
-
-        val handedOff = waitQueue.tryHandOff(groupId) { waitingHolderId ->
-            repository.claimFirstFree(groupId) { it.acquire(waitingHolderId, timeProvider.now()) }
-        }
-        val elapsed = System.currentTimeMillis() - startMs
-        if (handedOff) {
-            log.info(
-                "[LEASE] Handoff succeeded after release: group={}, memberId={}, elapsed={}ms",
-                groupId,
-                memberId,
-                elapsed
-            )
-        } else {
-            log.info(
-                "[LEASE] No handoff after release (no waiters): group={}, memberId={}, elapsed={}ms",
-                groupId,
-                memberId,
-                elapsed
-            )
-        }
+        doHandOff(groupId)
     }
 
     override fun heartbeat(groupId: GroupId, memberId: StaticMemberId, holderId: HolderId) {
@@ -162,21 +127,12 @@ class DefaultLeaseRegistry(
                 expiredHolder = current.requireHolder()
                 current.release()
             }
-            if (released != null && released.isFree()) {
+            if (released?.isFree() == true) {
                 log.info(
                     "[LEASE] Lease expired: group={}, memberId={}, previousHolder={}",
                     candidate.groupId, candidate.staticMemberId, expiredHolder
                 )
-                val handedOff = waitQueue.tryHandOff(candidate.groupId) { waitingHolderId ->
-                    repository.claimFirstFree(candidate.groupId) { it.acquire(waitingHolderId, timeProvider.now()) }
-                }
-                if (handedOff) {
-                    log.info(
-                        "[LEASE] Handoff succeeded after expiry: group={}, memberId={}",
-                        candidate.groupId,
-                        candidate.staticMemberId
-                    )
-                }
+                doHandOff(candidate.groupId)
                 released
             } else {
                 null
@@ -184,4 +140,21 @@ class DefaultLeaseRegistry(
         }
     }
 
+    private fun doHandOff(groupId: GroupId): Boolean {
+        var lease: Lease? = null
+        val wasHanded = waitQueue.tryHandOff(groupId) { waitingHolderId ->
+            repository.claimFirstFree(groupId) { freeLease ->
+                freeLease.acquire(waitingHolderId, timeProvider.now()).also {
+                    lease = it
+                }
+            }
+        }
+        if (wasHanded) {
+            log.info(
+                "[LEASE] Handoff succeeded after expiry: group={}, holder={}, staticMemberId={}",
+                lease?.groupId, lease?.holderId, lease?.staticMemberId
+            )
+        }
+        return wasHanded
+    }
 }
