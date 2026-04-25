@@ -1,11 +1,15 @@
 package ua.shuliak.samsa.server.grpc
 
-import com.google.protobuf.Duration as ProtoDuration
 import io.grpc.ManagedChannel
 import io.grpc.Server
 import io.grpc.StatusRuntimeException
 import io.grpc.inprocess.InProcessChannelBuilder
 import io.grpc.inprocess.InProcessServerBuilder
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
@@ -15,24 +19,17 @@ import ua.shuliak.samsa.core.service.DefaultLeaseRegistry
 import ua.shuliak.samsa.proto.v1.AcquireRequest
 import ua.shuliak.samsa.proto.v1.AcquireResponse
 import ua.shuliak.samsa.proto.v1.HeartbeatRequest
-import ua.shuliak.samsa.proto.v1.HeartbeatResponse
 import ua.shuliak.samsa.proto.v1.LeaseServiceGrpc
 import ua.shuliak.samsa.proto.v1.LeaseStatus
 import ua.shuliak.samsa.proto.v1.RegisterRequest
-import ua.shuliak.samsa.proto.v1.RegisterResponse
 import ua.shuliak.samsa.proto.v1.ReleaseRequest
 import ua.shuliak.samsa.server.adapter.InMemoryLeaseRepository
 import ua.shuliak.samsa.server.adapter.InMemoryWaitQueue
-import java.time.Duration
-import java.time.Instant
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.google.protobuf.Duration as ProtoDuration
 
 /**
  * End-to-end tests exercising full use-case scenarios from samsa-requirements.md
@@ -604,7 +601,9 @@ class SamsaGrpcE2eTest {
 
     private class ControllableTime(var instant: Instant) : TimeProvider {
         override fun now(): Instant = instant
-        fun advance(d: Duration) { instant = instant.plus(d) }
+        fun advance(d: Duration) {
+            instant = instant.plus(d)
+        }
     }
 
     private fun acquire(groupId: String, holderId: String): AcquireRequest =
