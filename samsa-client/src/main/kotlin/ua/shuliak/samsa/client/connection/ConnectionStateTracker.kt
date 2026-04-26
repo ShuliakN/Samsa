@@ -24,6 +24,7 @@ internal class ConnectionStateTracker(
 
     private val log = LoggerFactory.getLogger(ConnectionStateTracker::class.java)
     private val connected = AtomicBoolean(false)
+    private val everConnected = AtomicBoolean(false)
 
     fun start() {
         subscribeToStateChanges(channel.getState(true))
@@ -45,9 +46,13 @@ internal class ConnectionStateTracker(
         when (newState) {
             ConnectivityState.READY -> {
                 if (connected.compareAndSet(false, true)) {
-                    log.info("Connection to Samsa server restored")
-                    safeNotify { listener?.onConnectionRestored() }
-                    onReconnected()
+                    if (everConnected.compareAndSet(false, true)) {
+                        log.info("Connection to Samsa server established")
+                    } else {
+                        log.info("Connection to Samsa server restored")
+                        safeNotify { listener?.onConnectionRestored() }
+                        onReconnected()
+                    }
                 }
             }
             ConnectivityState.TRANSIENT_FAILURE, ConnectivityState.SHUTDOWN -> {
