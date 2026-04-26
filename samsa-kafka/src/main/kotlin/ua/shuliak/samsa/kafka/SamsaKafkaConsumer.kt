@@ -10,7 +10,8 @@ import java.time.Duration
  * A Kafka [Consumer] that automatically manages a Samsa static member ID lease.
  *
  * All [Consumer] methods delegate to the inner Kafka consumer.
- * On [close], the Samsa lease is released before closing the Kafka consumer.
+ * On [close], the Kafka consumer is closed before releasing the Samsa lease so
+ * revocation commits complete before any new owner takes over the staticMemberId.
  *
  * Use [SamsaKafkaConsumerBuilder] to create instances.
  *
@@ -39,7 +40,13 @@ class SamsaKafkaConsumer<K, V> internal constructor(
         val startMs = System.currentTimeMillis()
         log.info("[KAFKA] Closing SamsaKafkaConsumer: group={}, memberId={}", groupId, staticMemberId)
 
-        // 1. Release samsa lease first — enables handoff to waiting new pod
+        // Close Kafka delegate before releasing the lease so revocation commits complete
+        // before the new pod can take over the staticMemberId and fence us.
+        log.info("[KAFKA] Closing Kafka delegate: group={}, memberId={}", groupId, staticMemberId)
+        val kafkaCloseStartMs = System.currentTimeMillis()
+        delegate.close()
+        log.info("[KAFKA] Kafka delegate closed: group={}, memberId={}, elapsed={}ms", groupId, staticMemberId, System.currentTimeMillis() - kafkaCloseStartMs)
+
         log.info("[KAFKA] Releasing samsa lease: group={}, memberId={}", groupId, staticMemberId)
         try {
             samsaClient.release(lease.groupId)
@@ -48,13 +55,6 @@ class SamsaKafkaConsumer<K, V> internal constructor(
             log.warn("[KAFKA] Failed to release samsa lease: group={}, error={}", groupId, e.message)
         }
 
-        // 2. Close Kafka consumer — new pod should have already joined with same static member ID
-        log.info("[KAFKA] Closing Kafka delegate: group={}, memberId={}", groupId, staticMemberId)
-        val kafkaCloseStartMs = System.currentTimeMillis()
-        delegate.close()
-        log.info("[KAFKA] Kafka delegate closed: group={}, memberId={}, elapsed={}ms", groupId, staticMemberId, System.currentTimeMillis() - kafkaCloseStartMs)
-
-        // 3. Cleanup samsa client resources last (channel/scheduler shutdown) — non-critical
         if (ownsSamsaClient) {
             try {
                 samsaClient.close()
@@ -69,14 +69,14 @@ class SamsaKafkaConsumer<K, V> internal constructor(
         val startMs = System.currentTimeMillis()
         log.info("[KAFKA] Closing SamsaKafkaConsumer (timeout={}): group={}, memberId={}", timeout, groupId, staticMemberId)
 
+        delegate.close(timeout)
+
         try {
             samsaClient.release(lease.groupId)
             log.info("[KAFKA] Samsa lease released: group={}, memberId={}", groupId, staticMemberId)
         } catch (e: Exception) {
             log.warn("[KAFKA] Failed to release samsa lease: group={}, error={}", groupId, e.message)
         }
-
-        delegate.close(timeout)
 
         if (ownsSamsaClient) {
             try {

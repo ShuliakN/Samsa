@@ -12,8 +12,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Processes individual Kafka records, simulating a two-phase side effect
- * (e.g. phase 1: debit buyer, phase 2: credit seller).
+ * Processes individual Kafka records with an optional simulated processing delay.
  *
  * Tracks processing metrics and the highest processed offset per partition.
  */
@@ -44,26 +43,16 @@ class RecordProcessor(
             .register(meterRegistry)
     }
 
-    /**
-     * Processes a single record with a simulated two-phase side effect.
-     * With [processingDelayMs] > 0, each phase sleeps for half the delay.
-     */
     fun process(record: ConsumerRecord<String, String>) {
         val eventTimestamp = record.value().toLongOrNull() ?: return
 
-        // Phase 1: "debit" (side effect already applied after this point)
         if (processingDelayMs > 0) {
-            Thread.sleep(processingDelayMs / 2)
+            Thread.sleep(processingDelayMs)
         }
 
         val latencyMs = System.currentTimeMillis() - eventTimestamp
         processedCounter?.increment()
         latencyTimer?.record(latencyMs, TimeUnit.MILLISECONDS)
-
-        // Phase 2: "credit" (completes the atomic operation)
-        if (processingDelayMs > 0) {
-            Thread.sleep(processingDelayMs - processingDelayMs / 2)
-        }
 
         val tp = TopicPartition(record.topic(), record.partition())
         processedOffsets.merge(tp, record.offset()) { old, new -> maxOf(old, new) }

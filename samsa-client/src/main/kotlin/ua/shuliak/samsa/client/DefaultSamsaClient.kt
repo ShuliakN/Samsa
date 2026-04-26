@@ -1,16 +1,18 @@
 package ua.shuliak.samsa.client
 
 import io.grpc.ManagedChannel
+import io.grpc.Status
+import io.grpc.StatusRuntimeException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.slf4j.LoggerFactory
 import ua.shuliak.samsa.client.connection.ConnectionStateTracker
 import ua.shuliak.samsa.client.event.SamsaClientEventListener
 import ua.shuliak.samsa.client.grpc.GrpcLeaseClient
 import ua.shuliak.samsa.client.heartbeat.HeartbeatScheduler
 import ua.shuliak.samsa.client.heartbeat.LeaseKey
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Internal holder for a lease and its heartbeat key.
@@ -147,7 +149,7 @@ internal class DefaultSamsaClient(
 
     private fun reRegisterLease(groupId: String, managed: ManagedLease) {
         try {
-            val lease = tryAcquireThenRegister(groupId, managed.key.holderId, managed.key.staticMemberId)
+            val lease = tryRegisterThenAcquire(groupId, managed.key.holderId, managed.key.staticMemberId)
             val key = LeaseKey(groupId, lease.staticMemberId, managed.key.holderId)
             activeLeases[groupId] = ManagedLease(lease, key)
             heartbeatScheduler.startHeartbeat(key)
@@ -165,39 +167,36 @@ internal class DefaultSamsaClient(
         log.debug("Heartbeat failure for group={} will be handled by connection tracker", key.groupId)
     }
 
-    // --- Helpers ---
 
     private fun tryAcquireThenRegister(
         groupId: String,
         holderId: String,
         preferredMemberId: String
-    ): ClientLease {
-        // When acquireTimeout is configured, try blocking acquire FIRST.
-        // During rollout with maxSurge > 0, the health check passes while we wait here,
-        // K8s then terminates old pods, which release leases that we pick up via handoff.
-        val acquireTimeout = config.acquireTimeout
-        if (acquireTimeout != null) {
-            log.info("[CLIENT] Attempting acquire with timeout={}s: group={}, holder={}", acquireTimeout.seconds, groupId, holderId)
-            val acquired = grpcClient.acquire(groupId, holderId, acquireTimeout)
-            if (acquired != null) {
-                log.info("[CLIENT] Acquired existing lease: group={}, memberId={}", groupId, acquired.staticMemberId)
-                return acquired
+    ): ClientLease =
+        grpcClient.acquire(groupId, holderId, config.acquireTimeout)
+            ?.also { log.info("[CLIENT] Acquired lease: group={}, memberId={}", groupId, it.staticMemberId) }
+            ?: run {
+                log.info("[CLIENT] Registering new lease: group={}, memberId={}, holder={}", groupId, preferredMemberId, holderId)
+                grpcClient.register(groupId, preferredMemberId, holderId)
             }
-            log.info("[CLIENT] Acquire timed out after {}s, will try register: group={}, holder={}", acquireTimeout.seconds, groupId, holderId)
-        } else {
-            // No timeout — try non-blocking acquire
-            val immediate = grpcClient.acquire(groupId, holderId, null)
-            if (immediate != null) {
-                log.info("[CLIENT] Acquired free lease immediately: group={}, memberId={}", groupId, immediate.staticMemberId)
-                return immediate
-            }
-        }
 
-        // No free lease available. Register a new member ID for this group.
-        // This is expected for fresh groups or when scaling up beyond existing lease count.
-        log.info("[CLIENT] Registering new lease: group={}, memberId={}, holder={}", groupId, preferredMemberId, holderId)
-        return grpcClient.register(groupId, preferredMemberId, holderId)
-    }
+    private fun tryRegisterThenAcquire(
+        groupId: String,
+        holderId: String,
+        preferredMemberId: String
+    ): ClientLease =
+        try {
+            grpcClient.register(groupId, preferredMemberId, holderId)
+                .also { log.info("[CLIENT] Reclaimed prior identity: group={}, memberId={}", groupId, preferredMemberId) }
+        } catch (e: StatusRuntimeException) {
+            if (e.status.code != Status.Code.ALREADY_EXISTS) throw e
+            log.info(
+                "[CLIENT] Prior identity unavailable, acquiring different memberId: group={}, preferredMemberId={}",
+                groupId, preferredMemberId
+            )
+            grpcClient.acquire(groupId, holderId, config.acquireTimeout)
+                ?: error("No lease available for group=$groupId after register conflict")
+        }
 
     private fun tryRelease(managed: ManagedLease) {
         try {
