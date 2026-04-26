@@ -30,7 +30,7 @@ samsa:
       cpu: 500m
 
 demo:
-  replicas: 10
+  replicas: 6
   image: samsa-demo:latest
   groupId: demo-consumers
   samsaEnabled: true
@@ -38,7 +38,7 @@ demo:
   drainOnRevoke: true
   rollingUpdate:
     maxUnavailable: 0
-    maxSurge: 2
+    maxSurge: 1
   resources:
     requests:
       memory: 150Mi
