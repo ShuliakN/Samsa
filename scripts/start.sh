@@ -22,7 +22,7 @@ step "Minikube"
 if minikube status --format='{{.Host}}' 2>/dev/null | grep -q Running; then
     info "Already running"
 else
-    minikube start --cpus=8 --memory=11000
+    minikube start --cpus=8 --memory=10000
     info "Started"
 fi
 
