@@ -124,7 +124,7 @@ class LeaseGrpcService(
 
 
     companion object {
-        val MAX_WAIT_TIMEOUT: Duration = Duration.ofSeconds(30)
+        val MAX_WAIT_TIMEOUT: Duration = Duration.ofSeconds(60)
         private val log = LoggerFactory.getLogger(LeaseGrpcService::class.java)
     }
 

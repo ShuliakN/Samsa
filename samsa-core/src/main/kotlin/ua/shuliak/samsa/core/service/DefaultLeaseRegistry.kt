@@ -65,12 +65,17 @@ class DefaultLeaseRegistry(
         log.info("[LEASE] Register requested: group={}, memberId={}, holder={}", groupId, memberId, holderId)
         val lease = createLease(memberId, groupId, holderId)
         val isSaved = repository.saveIfAbsent(lease)
-        if (!isSaved) {
-            log.warn("[LEASE] Register failed (already exists): group={}, memberId={}", groupId, memberId)
-            throw LeaseAlreadyExistsException(groupId, memberId)
+        if (isSaved) {
+            log.info("[LEASE] Register succeeded: group={}, memberId={}, holder={}", groupId, memberId, holderId)
+            return lease
         }
-        log.info("[LEASE] Register succeeded: group={}, memberId={}, holder={}", groupId, memberId, holderId)
-        return lease
+        val existing = repository.findByGroupAndMemberId(groupId, memberId)
+        if (existing != null && existing.holderId == holderId) {
+            log.info("[LEASE] Register idempotent (same holder reclaiming): group={}, memberId={}, holder={}", groupId, memberId, holderId)
+            return existing
+        }
+        log.warn("[LEASE] Register failed (already exists): group={}, memberId={}", groupId, memberId)
+        throw LeaseAlreadyExistsException(groupId, memberId)
     }
 
     private fun createLease(

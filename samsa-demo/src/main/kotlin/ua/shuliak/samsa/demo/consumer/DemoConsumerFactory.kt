@@ -55,7 +55,7 @@ class DemoConsumerFactory(
             .keyDeserializer(StringDeserializer())
             .valueDeserializer(StringDeserializer())
             .holderId(podName)
-            .acquireTimeout(Duration.ofSeconds(30))
+            .acquireTimeout(Duration.ofSeconds(60))
             .build()
 
         val leaseType = if (consumer.staticMemberId == preferredMemberId) "registered" else "acquired"

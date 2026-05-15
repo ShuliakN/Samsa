@@ -141,9 +141,7 @@ internal class DefaultSamsaClient(
     private fun onConnectionRestored() {
         log.info("Re-registering fallback leases after connection recovery...")
         activeLeases.forEach { (groupId, managed) ->
-            if (!managed.lease.connected) {
-                reRegisterLease(groupId, managed)
-            }
+            reRegisterLease(groupId, managed)
         }
     }
 
@@ -152,6 +150,9 @@ internal class DefaultSamsaClient(
             val lease = tryRegisterThenAcquire(groupId, managed.key.holderId, managed.key.staticMemberId)
             val key = LeaseKey(groupId, lease.staticMemberId, managed.key.holderId)
             activeLeases[groupId] = ManagedLease(lease, key)
+            if (key != managed.key) {
+                heartbeatScheduler.stopHeartbeat(groupId)
+            }
             heartbeatScheduler.startHeartbeat(key)
             safeNotify { listener?.onLeaseAcquired(lease) }
             log.info("Re-registered lease for group={}", groupId)
@@ -160,10 +161,13 @@ internal class DefaultSamsaClient(
         }
     }
 
-    @Suppress("UNUSED_PARAMETER")
     private fun onHeartbeatFailed(key: LeaseKey, e: Exception) {
-        // Connection tracker handles state transitions.
-        // Lease stays active — graceful degradation.
+        if (e is StatusRuntimeException && e.status.code == Status.Code.NOT_FOUND) {
+            val managed = activeLeases[key.groupId] ?: return
+            log.info("Heartbeat NOT_FOUND for group={}, memberId={} — server forgot us, re-registering", key.groupId, key.staticMemberId)
+            reRegisterLease(key.groupId, managed)
+            return
+        }
         log.debug("Heartbeat failure for group={} will be handled by connection tracker", key.groupId)
     }
 

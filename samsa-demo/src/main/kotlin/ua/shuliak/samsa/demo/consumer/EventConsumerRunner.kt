@@ -6,7 +6,9 @@ import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener
 import org.apache.kafka.common.TopicPartition
 import org.slf4j.LoggerFactory
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.SmartLifecycle
+import org.springframework.context.event.EventListener
 import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.atomic.AtomicBoolean
@@ -37,6 +39,14 @@ class EventConsumerRunner(
     private val processor = RecordProcessor(processingDelayMs)
     private val buffer = PartitionBuffer(processor, podName)
     private val factory = DemoConsumerFactory(meterRegistry, samsaTarget, samsaEnabled, groupId, podName)
+
+    override fun isAutoStartup(): Boolean = false
+
+    @EventListener(ApplicationReadyEvent::class)
+    fun onApplicationReady() {
+        log.info("[DEMO] ApplicationReadyEvent received, starting consumer: pod={}", podName)
+        start()
+    }
 
     override fun start() {
         if (!running.compareAndSet(false, true)) return
