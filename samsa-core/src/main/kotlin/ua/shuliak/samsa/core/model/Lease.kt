@@ -39,18 +39,32 @@ data class Lease(
         )
     }
 
-    fun release(): Lease {
+    fun release(now: Instant): Lease {
         check(isLeased()) { "Cannot release lease that is not LEASED" }
         return copy(
             status = LeaseStatus.FREE,
             holderId = null,
             leasedAt = null,
-            lastHeartbeat = null
+            lastHeartbeat = now
+        )
+    }
+
+    fun expire(): Lease {
+        check(isLeased()) { "Cannot expire lease that is not LEASED" }
+        return copy(
+            status = LeaseStatus.FREE,
+            holderId = null,
+            leasedAt = null
         )
     }
 
     fun heartbeat(now: Instant): Lease {
         check(isLeased()) { "Cannot heartbeat lease that is not LEASED" }
         return copy(lastHeartbeat = now)
+    }
+
+    fun isEligibleForRemoval(now: Instant, removalThreshold: Duration): Boolean {
+        val lastSignal = lastHeartbeat ?: leasedAt ?: return false
+        return now.isAfter(lastSignal.plus(removalThreshold))
     }
 }

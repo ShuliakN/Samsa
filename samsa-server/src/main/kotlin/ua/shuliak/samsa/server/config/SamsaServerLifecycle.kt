@@ -77,6 +77,11 @@ class SamsaServerLifecycle(
 
     private fun runExpiration() {
         try {
+            leaseRegistry.removeStaleEntries()
+        } catch (e: Exception) {
+            log.error("Failed to remove stale lease entries", e)
+        }
+        try {
             leaseRegistry.expireStaleLeases()
         } catch (e: Exception) {
             // Swallow so scheduleWithFixedDelay keeps firing — a single failure must not halt expiry.

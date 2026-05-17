@@ -19,6 +19,7 @@ class DefaultLeaseRegistry(
     private val waitQueue: WaitQueue,
     private val timeProvider: TimeProvider,
     private val defaultTtl: Duration,
+    private val removalThreshold: Duration,
 ) : LeaseRegistry {
 
     private val log = LoggerFactory.getLogger(DefaultLeaseRegistry::class.java)
@@ -102,7 +103,7 @@ class DefaultLeaseRegistry(
             if (!current.isHeldBy(holderId)) {
                 throw UnauthorizedReleaseException(memberId, holderId)
             }
-            current.release()
+            current.release(timeProvider.now())
         } ?: throw LeaseNotFoundException(groupId, memberId)
 
         doHandOff(groupId)
@@ -130,7 +131,7 @@ class DefaultLeaseRegistry(
                     return@updateIfPresent current
                 }
                 expiredHolder = current.requireHolder()
-                current.release()
+                current.expire()
             }
             if (released?.isFree() == true) {
                 log.info(
@@ -139,6 +140,28 @@ class DefaultLeaseRegistry(
                 )
                 doHandOff(candidate.groupId)
                 released
+            } else {
+                null
+            }
+        }
+    }
+
+    override fun removeStaleEntries(): List<Lease> {
+        val now = timeProvider.now()
+        val candidates = repository.findAllForRemoval(now, removalThreshold)
+        if (candidates.isNotEmpty()) {
+            log.info("[LEASE] Removal check found {} candidates", candidates.size)
+        }
+        return candidates.mapNotNull { candidate ->
+            val expectedHeartbeat = candidate.lastHeartbeat ?: return@mapNotNull null
+            val removed = repository.removeIfStale(candidate.groupId, candidate.staticMemberId, expectedHeartbeat)
+            if (removed) {
+                val inactiveFor = Duration.between(expectedHeartbeat, now)
+                log.info(
+                    "[LEASE] Lease removed: group={}, memberId={}, lastHeartbeat={}, inactiveFor={}",
+                    candidate.groupId, candidate.staticMemberId, expectedHeartbeat, inactiveFor
+                )
+                candidate
             } else {
                 null
             }

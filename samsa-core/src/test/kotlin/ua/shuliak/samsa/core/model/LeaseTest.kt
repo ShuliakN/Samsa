@@ -69,20 +69,95 @@ class LeaseTest {
     inner class Release {
 
         @Test
-        fun `release from LEASED clears holder and timestamps`() {
-            val released = leasedLease().release()
+        fun `release from LEASED clears holder and leasedAt but sets lastHeartbeat to now`() {
+            val releaseTime = now.plusSeconds(5)
+            val released = leasedLease().release(releaseTime)
 
             assertEquals(LeaseStatus.FREE, released.status)
             assertNull(released.holderId)
             assertNull(released.leasedAt)
-            assertNull(released.lastHeartbeat)
+            assertEquals(releaseTime, released.lastHeartbeat)
         }
 
         @Test
         fun `release from FREE throws`() {
             assertThrows<IllegalStateException> {
-                freeLease().release()
+                freeLease().release(now)
             }
+        }
+    }
+
+    @Nested
+    inner class Expire {
+
+        @Test
+        fun `expire from LEASED clears holder and leasedAt`() {
+            val expired = leasedLease().expire()
+
+            assertEquals(LeaseStatus.FREE, expired.status)
+            assertNull(expired.holderId)
+            assertNull(expired.leasedAt)
+        }
+
+        @Test
+        fun `expire from LEASED preserves lastHeartbeat from before`() {
+            val t1 = now.plusSeconds(7)
+            val lease = leasedLease().heartbeat(t1)
+
+            val expired = lease.expire()
+
+            assertEquals(t1, expired.lastHeartbeat)
+        }
+
+        @Test
+        fun `expire from FREE throws`() {
+            assertThrows<IllegalStateException> {
+                freeLease().expire()
+            }
+        }
+    }
+
+    @Nested
+    inner class EligibleForRemoval {
+
+        private val tRemove = Duration.ofSeconds(60)
+
+        @Test
+        fun `isEligibleForRemoval true after T_remove for FREE lease`() {
+            val t1 = now.plusSeconds(10)
+            val freed = leasedLease().heartbeat(t1).expire()
+
+            assertTrue(freed.isEligibleForRemoval(t1.plusSeconds(61), tRemove))
+        }
+
+        @Test
+        fun `isEligibleForRemoval true after T_remove for LEASED lease`() {
+            val lease = leasedLease()
+            assertTrue(lease.isEligibleForRemoval(now.plusSeconds(61), tRemove))
+        }
+
+        @Test
+        fun `isEligibleForRemoval false within T_remove for LEASED`() {
+            val lease = leasedLease()
+            assertFalse(lease.isEligibleForRemoval(now.plusSeconds(59), tRemove))
+        }
+
+        @Test
+        fun `isEligibleForRemoval false within T_remove for FREE`() {
+            val t1 = now.plusSeconds(10)
+            val freed = leasedLease().heartbeat(t1).expire()
+            assertFalse(freed.isEligibleForRemoval(t1.plusSeconds(59), tRemove))
+        }
+
+        @Test
+        fun `isEligibleForRemoval uses lastHeartbeat from before expire`() {
+            val t1 = now.plusSeconds(10)
+            val lease = leasedLease().heartbeat(t1)
+            val expired = lease.expire()
+
+            // Removal threshold is measured from the real heartbeat (t1), not from the expire moment.
+            assertFalse(expired.isEligibleForRemoval(t1.plus(tRemove), tRemove))
+            assertTrue(expired.isEligibleForRemoval(t1.plus(tRemove).plusSeconds(1), tRemove))
         }
     }
 

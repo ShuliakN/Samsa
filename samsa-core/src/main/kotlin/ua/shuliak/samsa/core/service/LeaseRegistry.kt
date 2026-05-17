@@ -44,4 +44,11 @@ interface LeaseRegistry {
      * Returns the list of expired leases. Intended to be called periodically by a scheduler.
      */
     fun expireStaleLeases(): List<Lease>
+
+    /**
+     * Remove all stale entries from the pool whose lastHeartbeat is older than now - T_remove.
+     * Unlike [expireStaleLeases], this completely removes the record (both FREE and LEASED states).
+     * Returns the list of removed leases. Intended to be called periodically by a scheduler.
+     */
+    fun removeStaleEntries(): List<Lease>
 }

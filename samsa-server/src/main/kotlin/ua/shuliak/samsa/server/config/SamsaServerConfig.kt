@@ -16,8 +16,15 @@ import java.time.Duration
 
 @Configuration
 class SamsaServerConfig(
-    @Value("\${samsa.server.default-ttl:30s}") private val defaultTtl: Duration
+    @Value("\${samsa.server.default-ttl:30s}") private val defaultTtl: Duration,
+    @Value("\${samsa.server.removal-threshold:60s}") private val removalThreshold: Duration,
 ) {
+
+    init {
+        check(removalThreshold > defaultTtl) {
+            "removal-threshold ($removalThreshold) must be greater than default-ttl ($defaultTtl)"
+        }
+    }
 
     @Bean
     fun timeProvider(): TimeProvider = SystemTimeProvider()
@@ -37,7 +44,8 @@ class SamsaServerConfig(
         repository = repository,
         waitQueue = waitQueue,
         timeProvider = timeProvider,
-        defaultTtl = defaultTtl
+        defaultTtl = defaultTtl,
+        removalThreshold = removalThreshold,
     )
 
     @Bean

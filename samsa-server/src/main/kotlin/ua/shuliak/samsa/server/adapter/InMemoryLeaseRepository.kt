@@ -1,5 +1,6 @@
 package ua.shuliak.samsa.server.adapter
 
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedDeque
@@ -80,6 +81,32 @@ class InMemoryLeaseRepository : LeaseRepository {
             if (claimed != null) return claimed
             // another thread claimed it, try next
         }
+    }
+
+    override fun findAllForRemoval(now: Instant, removalThreshold: Duration): List<Lease> =
+        groups.values.flatMap { shard ->
+            shard.leases.values.filter { it.isEligibleForRemoval(now, removalThreshold) }
+        }
+
+    override fun removeIfStale(
+        groupId: GroupId,
+        memberId: StaticMemberId,
+        expectedLastHeartbeat: Instant
+    ): Boolean {
+        val shard = groups[groupId] ?: return false
+        var removed = false
+        shard.leases.compute(memberId) { _, current ->
+            if (current != null && current.lastHeartbeat == expectedLastHeartbeat) {
+                removed = true
+                null
+            } else {
+                current
+            }
+        }
+        if (removed) {
+            shard.freeIds.remove(memberId)
+        }
+        return removed
     }
 
     private fun shardFor(groupId: GroupId): GroupShard =

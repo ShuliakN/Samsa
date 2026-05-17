@@ -44,7 +44,8 @@ class LeaseGrpcServiceTest {
             repository = repository,
             waitQueue = waitQueue,
             timeProvider = timeProvider,
-            defaultTtl = Duration.ofSeconds(30)
+            defaultTtl = Duration.ofSeconds(30),
+            removalThreshold = Duration.ofSeconds(60),
         )
 
         val serverName = InProcessServerBuilder.generateName()

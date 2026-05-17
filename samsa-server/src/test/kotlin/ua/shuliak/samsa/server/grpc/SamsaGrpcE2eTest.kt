@@ -14,6 +14,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import ua.shuliak.samsa.core.model.GroupId
+import ua.shuliak.samsa.core.model.HolderId
 import ua.shuliak.samsa.core.port.TimeProvider
 import ua.shuliak.samsa.core.service.DefaultLeaseRegistry
 import ua.shuliak.samsa.proto.v1.AcquireRequest
@@ -44,6 +46,7 @@ class SamsaGrpcE2eTest {
     private lateinit var registry: DefaultLeaseRegistry
 
     private val ttl = Duration.ofSeconds(30)
+    private val removalThreshold = Duration.ofSeconds(60)
 
     @BeforeEach
     fun setUp() {
@@ -54,7 +57,8 @@ class SamsaGrpcE2eTest {
             repository = repository,
             waitQueue = waitQueue,
             timeProvider = time,
-            defaultTtl = ttl
+            defaultTtl = ttl,
+            removalThreshold = removalThreshold,
         )
 
         val serverName = InProcessServerBuilder.generateName()
@@ -592,6 +596,44 @@ class SamsaGrpcE2eTest {
 
             assertEquals("group-a", r1.lease.groupId)
             assertEquals("group-b", r2.lease.groupId)
+        }
+    }
+
+    // ================================================================
+    // Ghost-ID Prevention via T_remove
+    // ================================================================
+
+    @Nested
+    inner class GhostIdPrevention {
+
+        @Test
+        fun `removed entry is not reused — new client gets new ID`() {
+            stub.register(register("group-1", "member-1", "pod-1"))
+
+            // Client heartbeats at t=10, then goes silent.
+            time.advance(Duration.ofSeconds(10))
+            stub.heartbeat(heartbeat("group-1", "member-1", "pod-1"))
+
+            // t=41: past T_lease=30 — expire. Entry is FREE but lastHeartbeat preserved at t=10.
+            time.advance(Duration.ofSeconds(31))
+            registry.expireStaleLeases()
+
+            // t=71: past T_remove=60 from heartbeat at t=10. Remove.
+            time.advance(Duration.ofSeconds(30))
+            val removed = registry.removeStaleEntries()
+            assertEquals(1, removed.size)
+
+            // Client B tries to acquire — nothing free, since member-1 was removed.
+            val acquireResp = stub.acquire(acquire("group-1", "pod-2"))
+            assertFalse(acquireResp.hasLease())
+
+            // Client B registers a new preferred ID — gets member-2 (not member-1).
+            val regResp = stub.register(register("group-1", "member-2", "pod-2"))
+            assertEquals("member-2", regResp.lease.staticMemberId)
+
+            // Pool now contains only member-2.
+            val all = registry.acquire(GroupId("group-1"), HolderId("scanner")) // expect null — only LEASED present
+            assertEquals(null, all)
         }
     }
 
